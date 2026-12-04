@@ -24,7 +24,7 @@ Check a repository for leftover markers, from its root:
 
 <!-- x-release-please-start-version -->
 ```sh
-go run github.com/ashtonian/ci/gitx/cmd/conflictmarkers@v0.1.2 -root .
+go run github.com/ashtonian/ci/gitx/cmd/conflictmarkers@v0.2.0 -root .
 ```
 <!-- x-release-please-end -->
 
@@ -33,7 +33,7 @@ the markdown beside them, skips the records and keeps the markdown:
 
 <!-- x-release-please-start-version -->
 ```sh
-go run github.com/ashtonian/ci/gitx/cmd/conflictmarkers@v0.1.2 -root . -skip records/ -keep .md
+go run github.com/ashtonian/ci/gitx/cmd/conflictmarkers@v0.2.0 -root . -skip records/ -keep .md
 ```
 <!-- x-release-please-end -->
 
@@ -41,7 +41,7 @@ Install the merge driver into the clone and route markdown through it:
 
 <!-- x-release-please-start-version -->
 ```sh
-GOBIN="$PWD/.tools" go install github.com/ashtonian/ci/gitx/cmd/mergeinserts@v0.1.2
+GOBIN="$PWD/.tools" go install github.com/ashtonian/ci/gitx/cmd/mergeinserts@v0.2.0
 git config --local merge.keep-inserts.name "markdown: keep both sides' insertions at one point"
 git config --local merge.keep-inserts.driver 'if [ -x .tools/mergeinserts ]; then exec .tools/mergeinserts %O %A %B %L %P %S %X %Y; else exec git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; fi'
 printf '%s\n' '*.md merge=keep-inserts' >> .gitattributes

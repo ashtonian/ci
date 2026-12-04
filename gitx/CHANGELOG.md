@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/ashtonian/ci/compare/gitx/v0.1.2...gitx/v0.2.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gitx:** Merge(ctx, ours, base, theirs, markerSize, st, l) replaces Merge(ours, base, theirs, markerSize, st, l).
+* **gitx:** the module path is github.com/ashtonian/ci/gitx. Consumers replace github.com/ashtonian/pkg/gitx with it in imports, go.mod and go run or go install commands.
+
+### Features
+
+* **gitx:** gitx moves here from github.com/ashtonian/pkg/gitx ([8feb8ea](https://github.com/ashtonian/ci/commit/8feb8ea785b40852fae94e62e3788a55825ca6da))
+* **gitx:** mergeinserts.Merge takes a context ([9a65ad0](https://github.com/ashtonian/ci/commit/9a65ad004da70b76e2290da3906e8d2b178fdb85))
+
 ## [0.1.2](https://github.com/ashtonian/pkg/compare/gitx/v0.1.1...gitx/v0.1.2) (2026-11-17)
 
 
