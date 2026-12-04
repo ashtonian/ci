@@ -25,9 +25,16 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+      # First-party actions are the owner's own signed tags. The cooldown guards
+      # against third-party releases and would only delay them.
+      exclude: ["ashtonian/*"]
+    ignore:
+      # The lint toolchain's action stays on the release .lint-toolchain.lock.json
+      # pins, and moves with it. Its toolchain-v* tags are not versions Dependabot
+      # reads, so it would follow the action's default branch instead.
+      - dependency-name: ashtonian/golangci-lint
     groups:
       actions:
         patterns: ["*"]
     commit-message:
-      prefix: chore
-      include: scope
+      prefix: ci
