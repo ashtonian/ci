@@ -1,0 +1,20 @@
+# Test and profile output
+*.test
+*.out
+*.prof
+coverage.*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+
+# Binaries go build leaves in a main package's directory
+/doccheck/doccheck
+/gitx/cmd/conflictmarkers/conflictmarkers
+/gitx/cmd/mergeinserts/mergeinserts
+/modarchive/modarchive
+
+# The lint toolchain's effective configuration, generated per checkout
+/.lint-toolchain.generated.json
+/.lint-toolchain.generated.json.tmp

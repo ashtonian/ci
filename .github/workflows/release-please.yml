@@ -1,0 +1,35 @@
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run at a time, none cancelled: a run cancelled after tagging a release
+# but before updating the release PR leaves the next run to finish it, while
+# two at once race to create the same release.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  # Opens or updates the release PR for what main gained, and tags and
+  # releases each module a merged release PR names (gitx/vX.Y.Z), which is
+  # what makes the version installable with go install.
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # RELEASE_PLEASE_TOKEN, when set, opens the release PR as a user, so its
+      # pull_request run starts; with GITHUB_TOKEN it gets none (ci.yml says
+      # how to dispatch one).
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

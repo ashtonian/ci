@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "go",
+  "include-component-in-tag": true,
+  "include-v-in-tag": true,
+  "tag-separator": "/",
+  "bump-minor-pre-major": true,
+  "separate-pull-requests": false,
+  "packages": {
+    "gitx": {
+      "component": "gitx",
+      "extra-files": [{"type": "generic", "path": "README.md"}]
+    },
+    "doccheck": {
+      "component": "doccheck",
+      "initial-version": "0.1.0",
+      "extra-files": [{"type": "generic", "path": "README.md"}]
+    },
+    "modarchive": {
+      "component": "modarchive",
+      "initial-version": "0.1.0",
+      "extra-files": [{"type": "generic", "path": "README.md"}]
+    }
+  }
+}

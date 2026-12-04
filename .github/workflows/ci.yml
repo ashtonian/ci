@@ -1,0 +1,70 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # A release PR release-please opens with GITHUB_TOKEN gets no pull_request
+  # run; dispatch one on its branch with `gh workflow run ci.yml --ref <branch>`.
+  workflow_dispatch:
+  # govulncheck reads the vulnerability database as it stands, so a week
+  # without a push still checks the published code against new entries.
+  schedule:
+    - cron: '23 9 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test ${{ matrix.module }} (${{ matrix.os }}, Go ${{ matrix.go }})
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [gitx, doccheck, modarchive]
+        os: [ubuntu-latest, macos-latest]
+        # floor: the go directive of the module's go.mod, the oldest Go it
+        # supports. stable: the newest release.
+        go: [floor, stable]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
+          go-version-file: ${{ matrix.go == 'floor' && format('{0}/go.mod', matrix.module) || '' }}
+          cache-dependency-path: ${{ matrix.module }}/go.mod
+      # GOTOOLCHAIN=local keeps the floor leg on the floor: the go command
+      # would otherwise switch to a newer toolchain a go.mod asks for.
+      - name: Tests under the race detector
+        env:
+          GOTOOLCHAIN: local
+          MODULE: ${{ matrix.module }}
+        run: make test MODULES="$MODULE"
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: '*/go.mod'
+      - name: Install pinned lint toolchain
+        uses: ashtonian/golangci-lint@cf175b4e17a8ce5a7b8ddf6b94db3e75a321dec6 # toolchain-v0.1.3
+      - name: actionlint, gofmt, tidy, vet, go fix, staticcheck and golangci-lint
+        run: make lint
+      - name: Every module's Markdown against its code
+        run: make docs-check
+      - name: govulncheck
+        run: make vulncheck
