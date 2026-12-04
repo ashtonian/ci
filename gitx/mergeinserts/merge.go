@@ -12,6 +12,7 @@ package mergeinserts
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -44,8 +45,8 @@ const markerChars = "<|=>"
 // with an empty base section are resolved by keeping ours's lines, then theirs's,
 // unless base holds only whitespace; the rest are written with markers markerSize
 // long, in st, labelled by l. It runs git merge-file for the three-way merge, so git
-// must be on PATH.
-func Merge(ours, base, theirs string, markerSize int, st Style, l Labels) (Result, error) {
+// must be on PATH; cancelling ctx stops it.
+func Merge(ctx context.Context, ours, base, theirs string, markerSize int, st Style, l Labels) (Result, error) {
 	var texts [3][]byte
 	inner := 1 + markerSize
 	for i, p := range []string{ours, base, theirs} {
@@ -60,7 +61,7 @@ func Merge(ours, base, theirs string, markerSize int, st Style, l Labels) (Resul
 
 	// The internal merge marks conflicts with markers longer than any run of marker
 	// characters starting a line of the inputs, so no text line parses as one.
-	cmd := exec.Command("git", "merge-file", "-p", "--diff3", fmt.Sprintf("--marker-size=%d", inner), ours, base, theirs)
+	cmd := exec.CommandContext(ctx, "git", "merge-file", "-p", "--diff3", fmt.Sprintf("--marker-size=%d", inner), ours, base, theirs)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

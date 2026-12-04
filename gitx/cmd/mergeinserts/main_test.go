@@ -58,7 +58,7 @@ func TestRebaseThroughTheInstalledDriver(t *testing.T) {
 	}
 	repo := t.TempDir()
 	git := func(args ...string) (string, error) {
-		cmd := exec.Command("git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = repo
 		cmd.Env = append(os.Environ(), "GIT_EDITOR=true", driverEnv+"=1")
 		out, err := cmd.CombinedOutput()

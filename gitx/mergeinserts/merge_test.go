@@ -107,7 +107,7 @@ func TestMerge(t *testing.T) {
 				return p
 			}
 			ours, base, theirs := write("ours", tt.ours), write("base", tt.base), write("theirs", tt.theirs)
-			r, err := Merge(ours, base, theirs, 7, tt.st, l)
+			r, err := Merge(t.Context(), ours, base, theirs, 7, tt.st, l)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +129,7 @@ func TestMergeReportsAMissingSide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Merge(ours, filepath.Join(dir, "missing"), ours, 7, StyleMerge, Labels{})
+	_, err = Merge(t.Context(), ours, filepath.Join(dir, "missing"), ours, 7, StyleMerge, Labels{})
 	if err == nil {
 		t.Fatal("a merge against a missing base returned no error")
 	}

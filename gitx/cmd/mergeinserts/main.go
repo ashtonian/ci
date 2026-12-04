@@ -23,12 +23,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/ashtonian/ci/gitx/mergeinserts"
 )
@@ -42,11 +45,21 @@ a git merge driver, configured as: mergeinserts %O %A %B %L %P %S %X %Y
 // a linked worktree conflicts as git does rather than leaving one side's text unmarked.
 const driverCommand = "if [ -x .tools/mergeinserts ]; then exec .tools/mergeinserts %O %A %B %L %P %S %X %Y; else exec git merge-file --marker-size=%L -L %X -L %S -L %Y %A %O %B; fi"
 
+// SIGINT and SIGTERM stop the git process the driver is running; the merge then
+// ends with status 2, the file still holding the current side, as git leaves it when
+// it is interrupted.
 func main() {
-	args := os.Args[1:]
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	status := run(ctx, os.Args[1:])
+	stop()
+	os.Exit(status)
+}
+
+// run merges as git's driver and returns the exit status for git.
+func run(ctx context.Context, args []string) int {
 	if len(args) != 8 {
 		_, _ = os.Stderr.WriteString(usage)
-		os.Exit(2)
+		return 2
 	}
 	base, ours, theirs, path := args[0], args[1], args[2], args[4]
 	l := mergeinserts.Labels{Base: args[5], Ours: args[6], Theirs: args[7]}
@@ -56,14 +69,17 @@ func main() {
 	}
 	if err != nil {
 		size = 7
-		os.Exit(fallBack(path, ours, base, theirs, size, l, err))
+		status := fallBack(ctx, path, ours, base, theirs, size, l, err)
+		return status
 	}
-	r, err := mergeinserts.Merge(ours, base, theirs, size, conflictStyle(), l)
+	style := conflictStyle(ctx)
+	r, err := mergeinserts.Merge(ctx, ours, base, theirs, size, style, l)
 	if err == nil {
 		err = os.WriteFile(ours, []byte(r.Text), 0o644)
 	}
 	if err != nil {
-		os.Exit(fallBack(path, ours, base, theirs, size, l, err))
+		status := fallBack(ctx, path, ours, base, theirs, size, l, err)
+		return status
 	}
 	if r.Kept > 0 {
 		left := ""
@@ -73,13 +89,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "mergeinserts: %s: kept both sides' insertions at %d point(s)%s\n", path, r.Kept, left)
 	}
 	if r.Conflicts > 0 {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 // conflictStyle reads merge.conflictStyle as git would for this merge.
-func conflictStyle() mergeinserts.Style {
-	out, err := exec.Command("git", "config", "--get", "merge.conflictStyle").Output()
+func conflictStyle(ctx context.Context) mergeinserts.Style {
+	out, err := exec.CommandContext(ctx, "git", "config", "--get", "merge.conflictStyle").Output()
 	if err != nil {
 		return mergeinserts.StyleMerge
 	}
@@ -93,9 +110,9 @@ func conflictStyle() mergeinserts.Style {
 
 // fallBack merges as git does without a driver, so an error here never leaves the
 // current side in place without markers. It returns the exit status for git.
-func fallBack(path, ours, base, theirs string, size int, l mergeinserts.Labels, cause error) int {
+func fallBack(ctx context.Context, path, ours, base, theirs string, size int, l mergeinserts.Labels, cause error) int {
 	fmt.Fprintf(os.Stderr, "mergeinserts: %s: %v; merging as git does\n", path, cause)
-	cmd := exec.Command("git", "merge-file", fmt.Sprintf("--marker-size=%d", size), "-L", l.Ours, "-L", l.Base, "-L", l.Theirs, ours, base, theirs)
+	cmd := exec.CommandContext(ctx, "git", "merge-file", fmt.Sprintf("--marker-size=%d", size), "-L", l.Ours, "-L", l.Base, "-L", l.Theirs, ours, base, theirs)
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
 	var exit *exec.ExitError

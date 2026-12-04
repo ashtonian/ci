@@ -82,10 +82,10 @@ paths the predicate admits from the file system and returns a `Finding` per mark
 ```go
 import "github.com/ashtonian/ci/gitx/mergeinserts"
 
-func Merge(ours, base, theirs string, markerSize int, st Style, l Labels) (Result, error)
+func Merge(ctx context.Context, ours, base, theirs string, markerSize int, st Style, l Labels) (Result, error)
 ```
 
-`Merge` runs `git merge-file` over the three files and rewrites its output: a conflict
+`Merge` runs `git merge-file` over the three files, stopped when `ctx` is cancelled, and rewrites its output: a conflict
 whose common-ancestor section is empty becomes ours's lines then theirs's; the rest are
 written with git's markers in `StyleMerge` or `StyleDiff3`. An insertion has a point
 only against the ancestor's text, so when the ancestor holds nothing but whitespace, as
@@ -221,6 +221,9 @@ fallback stops with markers too. Without
 - **`mergeinserts: <path>: …; merging as git does`:** the driver could not read a version
   or parse git's output, and fell back to `git merge-file`. The file then holds git's
   ordinary conflict markers.
+- **An interrupted merge (SIGINT, SIGTERM):** the driver stops the git process it is
+  running and exits 2, leaving the file as the current side, and git stops the merge on
+  it. Restart the merge or resolve the file by hand.
 
 ## Security
 

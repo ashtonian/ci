@@ -21,7 +21,7 @@ func repo(t *testing.T) (string, func(stdin string, args ...string) string) {
 	dir := t.TempDir()
 	git := func(stdin string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command("git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 		cmd.Stdin = strings.NewReader(stdin)
