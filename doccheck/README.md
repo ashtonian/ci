@@ -14,7 +14,7 @@ The repository under check owns its configuration: the root and the allow list a
 
 ## What it checks
 
-For every module `go.work` uses, and every other `go.mod` in the repository outside hidden, `_`-prefixed, `testdata`, `vendor` and `node_modules` directories (an example or a tool kept out of the workspace for its own dependency graph, found by the walk so the list cannot drift), over its Markdown (every `.md` file in its tree but changelogs, outside `testdata`, `node_modules` and the trees of nested modules) and, for comment sentences, its Go files:
+For every module the root's `go.work` uses, and every other `go.mod` in the repository outside hidden, `_`-prefixed, `testdata`, `vendor` and `node_modules` directories (an example or a tool kept out of the workspace for its own dependency graph, found by the walk so the list cannot drift), over its Markdown (every `.md` file in its tree but changelogs, outside `testdata`, `node_modules` and the trees of nested modules) and, for comment sentences, its Go files:
 
 | Check | Rule |
 |---|---|
@@ -30,11 +30,11 @@ For every module `go.work` uses, and every other `go.mod` in the repository outs
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `-root` | path | `.` | The repository root: the directory holding `go.work` |
+| `-root` | path | `.` | The repository root. Its `go.work`, when there is one, orders the modules; without one, every module the walk finds is checked |
 | `-allow` | path | none | The allow list, a JSON file. Empty allows nothing; a named file that cannot be read or parsed stops the check |
 | `-timeout` | duration | `2m` | Bound on the whole check, the `go work edit -json` it runs included |
 
-The allow list is keyed by module directory:
+The allow list is keyed by module directory, `.` for a module at the root:
 
 ```json
 {
@@ -52,7 +52,7 @@ The allow list is keyed by module directory:
 
 ## External dependencies
 
-The Go toolchain, for `go work edit -json`. The tool itself uses the standard library only; its tests use testify.
+The Go toolchain, for `go work edit -json` when the root has a `go.work`. The tool itself uses the standard library only; its tests use testify.
 
 ## Build, run and test
 

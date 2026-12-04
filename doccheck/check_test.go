@@ -269,6 +269,23 @@ func TestCheck_ModulesOutsideTheWorkspaceAreChecked(t *testing.T) {
 		"an allow list may name a module outside the workspace")
 }
 
+// Without a go.work, every module the walk finds is checked: a
+// single-module repository needs no workspace.
+func TestCheck_ARepositoryWithoutAWorkspaceChecksEveryModule(t *testing.T) {
+	root := workspace(t, []string{"mod"}, map[string]string{
+		"mod/a.go":      "package mod\n\nfunc A() {}\n",
+		"mod/README.md": "# mod\n\n`mod.A` `mod.Missing`\n",
+		"go.mod":        "module example.com/root\n\ngo 1.27.0\n",
+		"root.go":       "package root\n\nfunc B() {}\n",
+		"README.md":     "# root\n\n`root.B` `root.Missing`\n",
+	})
+	require.NoError(t, os.Remove(filepath.Join(root, "go.work")))
+	assert.Equal(t, []string{
+		"README.md:3: root.Missing names nothing the root module declares",
+		"mod/README.md:3: mod.Missing names nothing mod declares",
+	}, run(t, root, ""))
+}
+
 func TestCheck_ANestedModuleIsNotTheOuterModules(t *testing.T) {
 	root := workspace(t, []string{"outer"}, map[string]string{
 		"outer/a.go":            "package outer\n\nfunc A() {}\n",

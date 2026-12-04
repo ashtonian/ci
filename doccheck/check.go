@@ -190,11 +190,20 @@ func checkedModules(ctx context.Context, root string, roots map[string]bool) ([]
 	return mods, nil
 }
 
-// workspaceModules are the directories go.work uses, relative to root.
+// workspaceModules are the directories go.work uses, relative to root. A
+// repository without a go.work has none: every module is found by the walk.
 func workspaceModules(ctx context.Context, root string) ([]string, error) {
 	work, err := filepath.Abs(filepath.Join(root, "go.work"))
 	if err != nil {
 		err = fmt.Errorf("locating go.work in %s: %w", root, err)
+		return nil, err
+	}
+	_, err = os.Stat(work)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		err = fmt.Errorf("reading %s: %w", work, err)
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "go", "work", "edit", "-json")
@@ -347,6 +356,15 @@ func (c *docCache) get(rel string) (*mdDoc, error) {
 	return doc, nil
 }
 
+// label names the module in a finding: its directory, or "the root
+// module" for the one at the repository root.
+func (m *module) label() string {
+	if m.dir == "." {
+		return "the root module"
+	}
+	return m.dir
+}
+
 // allowed reports whether an allow list entry of kind matches key, and
 // records that it was used.
 func (m *module) allowed(kind string, entries map[string]string, key string) bool {
@@ -413,7 +431,7 @@ func (m *module) checkIdentifiers(option func(string) bool) []finding {
 		for _, span := range doc.spans {
 			for _, ref := range m.unresolved(span.text, option) {
 				if !m.allowed("identifiers", m.allow.Identifiers, ref) {
-					out = append(out, finding{path: doc.path, line: span.line, msg: fmt.Sprintf("%s names nothing %s declares", ref, m.dir)})
+					out = append(out, finding{path: doc.path, line: span.line, msg: fmt.Sprintf("%s names nothing %s declares", ref, m.label())})
 				}
 			}
 		}
