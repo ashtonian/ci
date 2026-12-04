@@ -74,14 +74,21 @@ func binary(data []byte) bool {
 // markerSize is git's default conflict-marker size.
 const markerSize = 7
 
-// kinds names the lines a merge leaves, by their character: the opening and closing
-// ones, the separator between the two sides, and the base section's, which the diff3
-// and zdiff3 conflict styles add.
-var kinds = map[byte]string{
-	'<': "opening conflict marker",
-	'|': "base-section conflict marker",
-	'=': "conflict separator",
-	'>': "closing conflict marker",
+// kind names the line a merge leaves, by its marker character: the opening and
+// closing ones, the separator between the two sides, and the base section's, which the
+// diff3 and zdiff3 conflict styles add. It reports false for any other character.
+func kind(c byte) (string, bool) {
+	switch c {
+	case '<':
+		return "opening conflict marker", true
+	case '|':
+		return "base-section conflict marker", true
+	case '=':
+		return "conflict separator", true
+	case '>':
+		return "closing conflict marker", true
+	}
+	return "", false
 }
 
 // Markers finds every line git itself counts as a conflict marker: seven of one marker
@@ -95,7 +102,7 @@ func Markers(data []byte) []Marker {
 		if len(line) < markerSize {
 			continue
 		}
-		kind, ok := kinds[line[0]]
+		name, ok := kind(line[0])
 		matched := !ok || bytes.Count(line[:markerSize], line[:1]) != markerSize
 		if matched {
 			continue
@@ -103,7 +110,7 @@ func Markers(data []byte) []Marker {
 		if len(line) > markerSize && !isSpace(line[markerSize]) {
 			continue
 		}
-		found = append(found, Marker{Line: n, Kind: kind})
+		found = append(found, Marker{Line: n, Kind: name})
 	}
 	return found
 }
