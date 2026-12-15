@@ -70,8 +70,8 @@ Each module builds outside any workspace (`GOWORK=off`): there is no `go.work`, 
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and push to main, and weekly for govulncheck:
 
-- `test`: each module on Ubuntu and macOS, on its Go floor and on the newest Go, under the race detector. `GOTOOLCHAIN=local` keeps the floor leg on the floor.
-- `lint`: `make lint`, `make docs-check` and `make vulncheck` on Go 1.27.4.
+- `test`: a PR confined to one independent module tests that module. Shared changes, ambiguous diffs, pushes and dispatches test all modules. Each selected module runs on Ubuntu and macOS, on its Go floor and on the newest Go, under the race detector. `GOTOOLCHAIN=local` keeps the floor leg on the floor.
+- `lint`: `make lint`, `make docs-check` and `make vulncheck` on Go 1.27.4. The weekly run executes only `make vulncheck`.
 
 Releases (`.github/workflows/release-please.yml`): commits follow Conventional Commits, scoped to the module they change (`fix(gitx): …`). On each push to main release-please opens or updates one release PR covering every module with releasable changes; merging it tags each module (`doccheck/v0.1.1`) and creates its GitHub release, and the version is then installable through the module proxy. Release PRs update each module's `CHANGELOG.md` and the version pins in its README.
 

@@ -20,12 +20,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      modules: ${{ steps.select.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Narrow only a change wholly inside one independent module.
+          modules=(gitx doccheck modarchive)
+          if [[ -n "$BASE" ]] && ! git diff --quiet "$BASE" HEAD && ! grep -E '^[[:space:]]*(require[[:space:]]+)?github.com/ashtonian/ci/' ./*/go.mod; then
+            for module in "${modules[@]}"; do
+              if git diff --quiet --no-renames "$BASE" HEAD -- . ":(exclude)$module/**"; then
+                modules=("$module")
+                break
+              fi
+            done
+          fi
+          printf 'modules=%s\n' "$(jq -cn '$ARGS.positional' --args "${modules[@]}")" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: scope
     name: test ${{ matrix.module }} (${{ matrix.os }}, Go ${{ matrix.go }})
     strategy:
       fail-fast: false
       matrix:
-        module: [gitx, doccheck, modarchive]
+        module: ${{ fromJSON(needs.scope.outputs.modules) }}
         os: [ubuntu-latest, macos-latest]
         # floor: the go directive of the module's go.mod, the oldest Go it
         # supports. stable: the newest release.
@@ -61,10 +90,13 @@ jobs:
           go-version: '1.27.4'
           cache-dependency-path: '*/go.mod'
       - name: Install pinned lint toolchain
+        if: github.event_name != 'schedule'
         uses: ashtonian/golangci-lint@cf175b4e17a8ce5a7b8ddf6b94db3e75a321dec6 # toolchain-v0.1.3
       - name: actionlint, gofmt, tidy, vet, go fix, staticcheck and golangci-lint
+        if: github.event_name != 'schedule'
         run: make lint
       - name: Every module's Markdown against its code
+        if: github.event_name != 'schedule'
         run: make docs-check
       - name: govulncheck
         run: make vulncheck
