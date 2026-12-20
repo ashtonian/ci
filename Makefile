@@ -6,21 +6,21 @@ MODULES ?= gitx doccheck modarchive
 # releases write export data with a type's generic methods moved last, so its
 # facts for every method declared after a generic one belong to another method
 # (golang/go#82106), and SA4023 can panic on them.
-STATICCHECK := GOTOOLCHAIN=go1.27.4 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
+STATICCHECK := GOTOOLCHAIN=go1.27.5 go run honnef.co/go/tools/cmd/staticcheck@v0.8.2
 # go fix's fixers and gofmt come with the toolchain, so the checks pin the
 # same release.
-GOFIX := GOTOOLCHAIN=go1.27.4 go fix
-GOFMT = $(shell GOTOOLCHAIN=go1.27.4 go env GOROOT)/bin/gofmt
+GOFIX := GOTOOLCHAIN=go1.27.5 go fix
+GOFMT = $(shell GOTOOLCHAIN=go1.27.5 go env GOROOT)/bin/gofmt
 # The lint toolchain release .lint-toolchain.lock.json pins, with its
 # baseline configuration. Every issue is reported: there is no overlay
 # narrowing it to new ones.
 LINT_TOOLCHAIN ?= $(CURDIR)/tools/lint-toolchain
-GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run
+GOLANGCI_LINT := GOTOOLCHAIN=go1.27.5 $(LINT_TOOLCHAIN) run
 # actionlint checks every workflow: its YAML, its expressions and the contexts
 # they read. Its shellcheck and pyflakes integrations are off: neither is
 # pinned here, so a runner's copy would decide the result.
 ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
-GOVULNCHECK := GOTOOLCHAIN=go1.27.4 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOVULNCHECK := GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 RACE ?= -race
 
 # $(call each,<command>): run a command in every module's directory,
