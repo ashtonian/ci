@@ -30,11 +30,11 @@ The tools' own flags are in their READMEs. The Makefile's variables:
 | `MODULES` | list | `gitx doccheck modarchive` | The modules `test`, `lint`, `fix` and `vulncheck` run over |
 | `RACE` | flag | `-race` | The race detector flag `test` passes; empty to run without it |
 | `LINT_TOOLCHAIN` | path | `tools/lint-toolchain` | The launcher of the golangci-lint release `.lint-toolchain.lock.json` pins |
-| `STATICCHECK` | command | staticcheck v0.8.2 on Go 1.27.4 | Pinned with `go run`; 1.27.4 avoids golang/go#82106 |
-| `GOFIX` | command | `go fix` on Go 1.27.4 | Its fixers come with the toolchain, so the release is pinned |
-| `GOFMT` | path | gofmt of Go 1.27.4 | As `GOFIX` |
+| `STATICCHECK` | command | staticcheck v0.8.2 on Go 1.27.5 | Pinned with `go run`; 1.27.4 avoids golang/go#82106 |
+| `GOFIX` | command | `go fix` on Go 1.27.5 | Its fixers come with the toolchain, so the release is pinned |
+| `GOFMT` | path | gofmt of Go 1.27.5 | As `GOFIX` |
 | `ACTIONLINT` | command | actionlint v1.7.12 | shellcheck and pyflakes off: neither is pinned |
-| `GOVULNCHECK` | command | govulncheck v1.10.0 on Go 1.27.4 | Pinned with `go run` |
+| `GOVULNCHECK` | command | govulncheck v1.10.0 on Go 1.27.5 | Pinned with `go run` |
 
 `.doccheck.json` is this repository's doccheck allow list: every module opts into the reverse checks, and nothing is allowed.
 
@@ -70,8 +70,8 @@ Each module builds outside any workspace (`GOWORK=off`): there is no `go.work`, 
 
 CI (`.github/workflows/ci.yml`) runs on every pull request and push to main, and weekly for govulncheck:
 
-- `test`: each module on Ubuntu and macOS, on its Go floor and on the newest Go, under the race detector. `GOTOOLCHAIN=local` keeps the floor leg on the floor.
-- `lint`: `make lint`, `make docs-check` and `make vulncheck` on Go 1.27.4.
+- `test`: a PR confined to one independent module tests that module. Shared changes, ambiguous diffs, pushes and dispatches test all modules. Each selected module runs on Ubuntu and macOS, on its Go floor and on the newest Go, under the race detector. `GOTOOLCHAIN=local` keeps the floor leg on the floor.
+- `lint`: `make lint`, `make docs-check` and `make vulncheck` on Go 1.27.5. The weekly run executes only `make vulncheck`.
 
 Releases (`.github/workflows/release-please.yml`): commits follow Conventional Commits, scoped to the module they change (`fix(gitx): …`). On each push to main release-please opens or updates one release PR covering every module with releasable changes; merging it tags each module (`doccheck/v0.1.1`) and creates its GitHub release, and the version is then installable through the module proxy. Release PRs update each module's `CHANGELOG.md` and the version pins in its README.
 
