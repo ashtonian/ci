@@ -1,7 +1,9 @@
 // Command modarchive writes module directories as a file-based Go module
 // proxy using golang.org/x/mod/zip, with the same file-selection rules as the
-// go command. Each module uses its release-please manifest version; a 0.0.0
-// bootstrap entry uses -initial-version instead.
+// go command. It archives the working tree, or one exact Git revision with
+// -revision. Every module takes -version, or its own release-please manifest
+// version with -manifest, where a 0.0.0 bootstrap entry uses -initial-version
+// instead.
 //
 // The output is one tab-separated module path, version and source directory
 // per archive, suitable for a fresh-consumer build outside the workspace.
@@ -26,13 +28,33 @@ import (
 	"golang.org/x/mod/semver"
 )
 
+// options are the command line's flags and arguments.
+type options struct {
+	out        string
+	manifest   string
+	version    string
+	initial    string
+	repoRoot   string
+	revision   string
+	gitTimeout time.Duration
+	private    bool
+	dirs       []string
+}
+
 func main() {
-	out := flag.String("out", "", "proxy directory to write")
-	manifest := flag.String("manifest", "", "release-please manifest in the repository root")
-	initial := flag.String("initial-version", "v0.1.0", "candidate version for a 0.0.0 bootstrap entry")
+	var o options
+	flag.StringVar(&o.out, "out", "", "proxy directory to write; with -revision it must be empty")
+	flag.StringVar(&o.manifest, "manifest", "", "release-please manifest to version each module by")
+	flag.StringVar(&o.version, "version", "", "version to archive every module at, instead of -manifest")
+	flag.StringVar(&o.initial, "initial-version", "v0.1.0", "candidate version for a 0.0.0 bootstrap entry")
+	flag.StringVar(&o.repoRoot, "repo-root", "", "Git worktree root that -revision is read from")
+	flag.StringVar(&o.revision, "revision", "", "Git revision to archive instead of the working tree")
+	flag.DurationVar(&o.gitTimeout, "git-timeout", 30*time.Second, "deadline for each git command")
+	flag.BoolVar(&o.private, "private", false, "the modules are not public: archive them without a LICENSE and with internal planning documents")
 	flag.Parse()
+	o.dirs = flag.Args()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, *out, *manifest, *initial, flag.Args(), os.Stdout)
+	err := run(ctx, o, os.Stdout)
 	cancel()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "modarchive:", err)
@@ -40,108 +62,110 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, out, manifest, initial string, dirs []string, index io.Writer) error {
-	if out == "" || manifest == "" || len(dirs) == 0 {
-		err := errors.New("usage: modarchive -out DIR -manifest FILE MODULE_DIR [MODULE_DIR]")
-		return err
-	}
-	canonical := semver.Canonical(initial)
-	if !semver.IsValid(initial) || canonical != initial {
-		err := fmt.Errorf("initial version %q is not a canonical semantic version", initial)
-		return err
-	}
-	root, versions, err := readManifest(manifest)
+func run(ctx context.Context, o options, index io.Writer) error {
+	err := o.validate()
 	if err != nil {
 		return err
 	}
-	candidates, err := newCandidates(root, versions, initial, dirs)
+	err = forgetCallersRepository()
 	if err != nil {
 		return err
 	}
-	err = archiveAll(ctx, out, candidates, index)
+	if o.revision != "" {
+		err = archiveRevision(ctx, o, index)
+		return err
+	}
+	err = archiveWorkingTree(ctx, o, index)
 	return err
 }
 
-// readManifest is the directory of the release-please manifest at path, which
-// its keys are relative to, and the versions it holds.
-func readManifest(path string) (string, map[string]string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", nil, err
+func (o options) validate() error {
+	if o.out == "" || len(o.dirs) == 0 {
+		err := errors.New("usage: modarchive -out DIR (-manifest FILE | -version VERSION) [-repo-root DIR -revision REV] MODULE_DIR [MODULE_DIR ...]")
+		return err
 	}
-	data, err := os.ReadFile(abs)
-	if err != nil {
-		return "", nil, err
+	if (o.manifest == "") == (o.version == "") {
+		err := errors.New("pass exactly one of -manifest and -version")
+		return err
 	}
-	var versions map[string]string
-	err = json.Unmarshal(data, &versions)
-	if err != nil {
-		return "", nil, err
+	if (o.repoRoot == "") != (o.revision == "") {
+		err := errors.New("pass -repo-root and -revision together")
+		return err
 	}
-	root := filepath.Dir(abs)
-	return root, versions, nil
+	if !canonicalVersion(o.initial) {
+		err := fmt.Errorf("initial version %q is not a canonical semantic version", o.initial)
+		return err
+	}
+	if o.version != "" && !canonicalVersion(o.version) {
+		err := fmt.Errorf("version %q is not a canonical semantic version", o.version)
+		return err
+	}
+	if o.gitTimeout <= 0 {
+		err := fmt.Errorf("git timeout %s is not positive", o.gitTimeout)
+		return err
+	}
+	return nil
 }
 
-// A candidate is a module directory and the version this run archives it
-// at, checked as a published module must be: it carries its own license
-// and resolves without replace.
+func canonicalVersion(version string) bool {
+	canonical := semver.Canonical(version)
+	valid := semver.IsValid(version) && canonical == version
+	return valid
+}
+
+// A versioning is the version a run archives each module at: version for
+// every one of them, or else each module's release-please manifest entry.
+type versioning struct {
+	version string
+	entries map[string]string // by module directory, as the run's source names it
+	initial string            // stands for a 0.0.0 entry
+}
+
+// manifestVersioning reads a release-please manifest, whose keys are
+// directories relative to its own; at names one as the run's source does.
+func manifestVersioning(data []byte, initial string, at func(key string) string) (versioning, error) {
+	var manifest map[string]string
+	err := json.Unmarshal(data, &manifest)
+	if err != nil {
+		err = fmt.Errorf("parsing the release-please manifest: %w", err)
+		return versioning{}, err
+	}
+	entries := make(map[string]string, len(manifest))
+	for key, version := range manifest {
+		entries[at(key)] = version
+	}
+	v := versioning{entries: entries, initial: initial}
+	return v, nil
+}
+
+func (v versioning) of(dir string) (string, error) {
+	if v.version != "" {
+		return v.version, nil
+	}
+	entry, ok := v.entries[dir]
+	if !ok {
+		err := errors.New("no release-please manifest entry")
+		return "", err
+	}
+	version := "v" + entry
+	if version == "v0.0.0" {
+		return v.initial, nil
+	}
+	return version, nil
+}
+
+// A candidate is a module and the version this run archives it at. dir is its
+// directory, absolute in the working tree and relative to the repository root
+// at a revision.
 type candidate struct {
 	dir   string
 	mod   module.Version
 	gomod []byte
 }
 
-// newCandidates are the modules in dirs at their manifest versions; a 0.0.0
-// bootstrap entry takes initial.
-func newCandidates(root string, versions map[string]string, initial string, dirs []string) ([]candidate, error) {
-	candidates := make([]candidate, 0, len(dirs))
-	for _, dir := range dirs {
-		abs, version, err := manifestVersion(root, versions, initial, dir)
-		if err != nil {
-			return nil, err
-		}
-		c, err := newCandidate(abs, version)
-		if err != nil {
-			err = fmt.Errorf("%s: %w", abs, err)
-			return nil, err
-		}
-		candidates = append(candidates, c)
-	}
-	return candidates, nil
-}
-
-// manifestVersion is dir's absolute path and the version its manifest entry
-// releases it at.
-func manifestVersion(root string, versions map[string]string, initial, dir string) (string, string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", "", err
-	}
-	if strings.ContainsAny(abs, "\t\r\n") {
-		err = fmt.Errorf("module directory %q contains a line delimiter", abs)
-		return "", "", err
-	}
-	rel, err := filepath.Rel(root, abs)
-	if err != nil {
-		return "", "", err
-	}
-	entry, ok := versions[filepath.ToSlash(rel)]
-	if !ok {
-		err = fmt.Errorf("%s: no release-please manifest entry", abs)
-		return "", "", err
-	}
-	version := "v" + entry
-	if version == "v0.0.0" {
-		version = initial
-	}
-	return abs, version, nil
-}
-
-func newCandidate(dir, version string) (candidate, error) {
-	gomod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil {
-		return candidate{}, err
-	}
+// newCandidate checks gomod as a published module's must be: it names a valid
+// module path and resolves without replace.
+func newCandidate(dir, version string, gomod []byte) (candidate, error) {
 	f, err := modfile.Parse("go.mod", gomod, nil)
 	if err != nil {
 		return candidate{}, err
@@ -154,23 +178,12 @@ func newCandidate(dir, version string) (candidate, error) {
 		err = errors.New("published module must not contain replace directives")
 		return candidate{}, err
 	}
-	license, err := os.ReadFile(filepath.Join(dir, "LICENSE"))
-	if err != nil {
-		err = fmt.Errorf("module-local LICENSE: %w", err)
-		return candidate{}, err
-	}
-	trimmed := strings.TrimSpace(string(license))
-	if trimmed == "" {
-		err = errors.New("module-local LICENSE is empty")
-		return candidate{}, err
-	}
 	mod := module.Version{Path: f.Module.Mod.Path, Version: version}
 	err = module.Check(mod.Path, mod.Version)
 	if err != nil {
 		return candidate{}, err
 	}
-	canonical := semver.Canonical(version)
-	if canonical != version {
+	if !canonicalVersion(version) {
 		err = fmt.Errorf("version %q is not canonical", version)
 		return candidate{}, err
 	}
@@ -178,20 +191,31 @@ func newCandidate(dir, version string) (candidate, error) {
 	return c, nil
 }
 
-// archiveAll archives each candidate and writes its line of the index. A
-// module's archive leaves out the sums of every candidate (dropArchivedSums).
-func archiveAll(ctx context.Context, out string, candidates []candidate, index io.Writer) error {
+// A source is where a run reads its modules from.
+type source interface {
+	// create writes c's module archive to the file at zipPath. archived are
+	// the modules the run archives, c among them.
+	create(ctx context.Context, zipPath string, c candidate, archived map[module.Version]bool) error
+	// location is the directory the index gives for c.
+	location(c candidate) string
+	// time is when c's version was made, for its .info file.
+	time() time.Time
+}
+
+// archiveAll archives each candidate and writes its line of the index.
+func archiveAll(ctx context.Context, o options, src source, candidates []candidate, index io.Writer) error {
 	archived := make(map[module.Version]bool, len(candidates))
 	for _, c := range candidates {
 		archived[c.mod] = true
 	}
 	for _, c := range candidates {
-		err := archive(ctx, out, c, archived)
+		location := src.location(c)
+		err := archive(ctx, o, src, c, archived)
 		if err != nil {
-			err = fmt.Errorf("%s: %w", c.dir, err)
+			err = fmt.Errorf("%s: %w", location, err)
 			return err
 		}
-		_, err = fmt.Fprintf(index, "%s\t%s\t%s\n", c.mod.Path, c.mod.Version, c.dir)
+		_, err = fmt.Fprintf(index, "%s\t%s\t%s\n", c.mod.Path, c.mod.Version, location)
 		if err != nil {
 			return err
 		}
@@ -200,43 +224,25 @@ func archiveAll(ctx context.Context, out string, candidates []candidate, index i
 }
 
 // archive writes <escaped module>/@v/{list,version.info,version.mod,version.zip}
-// for c. archived are the modules this run archives, c among them, at the
-// versions it archives them at.
-func archive(ctx context.Context, out string, c candidate, archived map[module.Version]bool) error {
-	escaped, err := module.EscapePath(c.mod.Path)
+// for c.
+func archive(ctx context.Context, o options, src source, c candidate, archived map[module.Version]bool) error {
+	vdir, err := versionsDir(o.out, c.mod)
 	if err != nil {
 		return err
 	}
-	vdir := filepath.Join(out, filepath.FromSlash(escaped), "@v")
 	err = os.MkdirAll(vdir, 0o755)
 	if err != nil {
 		return err
 	}
 	version := c.mod.Version
 	zipPath := filepath.Join(vdir, version+".zip")
-	zf, err := os.Create(zipPath)
-	if err != nil {
-		return err
+	err = src.create(ctx, zipPath, c, archived)
+	if err == nil && !o.private {
+		err = checkPublicArchive(zipPath, archivePrefix(c.mod))
 	}
-	// A failed archive is removed, never left for a consumer to download.
-	err = createWorkingTreeArchive(ctx, zf, c.mod, c.dir)
 	if err != nil {
-		err = errors.Join(err, zf.Close(), os.Remove(zipPath))
-		return err
-	}
-	err = zf.Close()
-	if err != nil {
-		err = errors.Join(err, os.Remove(zipPath))
-		return err
-	}
-	err = dropArchivedSums(zipPath, c.mod, archived)
-	if err != nil {
-		err = errors.Join(err, os.Remove(zipPath))
-		return err
-	}
-	err = checkPublicArchive(zipPath, c.mod.Path+"@"+version+"/")
-	if err != nil {
-		err = errors.Join(err, os.Remove(zipPath))
+		// A failed archive is never left for a consumer to download.
+		err = errors.Join(err, os.RemoveAll(zipPath))
 		return err
 	}
 	err = os.WriteFile(filepath.Join(vdir, version+".mod"), c.gomod, 0o644)
@@ -246,7 +252,7 @@ func archive(ctx context.Context, out string, c candidate, archived map[module.V
 	info, err := json.Marshal(struct {
 		Version string
 		Time    time.Time
-	}{version, time.Now().UTC()})
+	}{version, src.time()})
 	if err != nil {
 		return err
 	}
@@ -256,4 +262,40 @@ func archive(ctx context.Context, out string, c candidate, archived map[module.V
 	}
 	err = os.WriteFile(filepath.Join(vdir, "list"), []byte(version+"\n"), 0o644)
 	return err
+}
+
+// writeFile creates the file at name with what write puts in it.
+func writeFile(name string, write func(io.Writer) error) (err error) {
+	f, err := os.Create(name)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	err = write(f)
+	return err
+}
+
+// versionsDir is the directory under the proxy at out that holds m's files.
+func versionsDir(out string, m module.Version) (string, error) {
+	escaped, err := module.EscapePath(m.Path)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(out, filepath.FromSlash(escaped), "@v")
+	return dir, nil
+}
+
+// archivePrefix is what every file name in m's archive starts with.
+func archivePrefix(m module.Version) string {
+	prefix := m.Path + "@" + m.Version + "/"
+	return prefix
+}
+
+// checkIndexable refuses a directory the line-based index cannot hold.
+func checkIndexable(dir string) error {
+	if strings.ContainsAny(dir, "\t\r\n") {
+		err := fmt.Errorf("module directory %q contains a line delimiter", dir)
+		return err
+	}
+	return nil
 }

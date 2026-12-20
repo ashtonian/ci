@@ -8,14 +8,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitFixture(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	out, err := gitCommand(t.Context(), dir, args...).CombinedOutput()
+	gitFixtureLine(t, dir, args...)
+}
+
+// gitFixtureLine is the line a git command prints, run in dir as a committer
+// whose own configuration cannot change what it does.
+func gitFixtureLine(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	identity := []string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}
+	repo := repository{dir: dir, timeout: time.Minute}
+	line, err := repo.gitLine(t.Context(), append(identity, args...)...)
 	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
+		t.Fatalf("git %v: %v", args, err)
 	}
+	return line
 }
 
 func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {

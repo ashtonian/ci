@@ -5,13 +5,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"golang.org/x/mod/module"
+	"time"
 )
 
 func writeFixture(t *testing.T, root, name, content string) {
@@ -29,11 +29,14 @@ func writeFixture(t *testing.T, root, name, content string) {
 
 // archiveAlone archives dir at version as the one module of its run.
 func archiveAlone(ctx context.Context, out, version, dir string) error {
-	c, err := newCandidate(dir, version)
-	if err != nil {
-		return err
-	}
-	err = archive(ctx, out, c, map[module.Version]bool{c.mod: true})
+	err := run(ctx, options{out: out, version: version, initial: "v0.1.0", gitTimeout: time.Minute, dirs: []string{dir}}, io.Discard)
+	return err
+}
+
+// archiveByManifest archives dirs at the versions the manifest in root gives.
+func archiveByManifest(ctx context.Context, out, root string, dirs []string, index io.Writer) error {
+	manifest := filepath.Join(root, ".release-please-manifest.json")
+	err := run(ctx, options{out: out, manifest: manifest, initial: "v0.1.0", gitTimeout: time.Minute, dirs: dirs}, index)
 	return err
 }
 
@@ -48,7 +51,7 @@ func TestArchivesUseModuleBoundariesAndManifestVersions(t *testing.T) {
 	writeFixture(t, root, "httpx/codec/proto/codec.go", "package proto\n")
 	proxy := t.TempDir()
 	var index bytes.Buffer
-	runErr := run(t.Context(), proxy, filepath.Join(root, ".release-please-manifest.json"), "v0.1.0",
+	runErr := archiveByManifest(t.Context(), proxy, root,
 		[]string{filepath.Join(root, "httpx"), filepath.Join(root, "httpx/codec/proto")}, &index)
 	if runErr != nil {
 		t.Fatal(runErr)
@@ -199,7 +202,7 @@ func TestArchiveLeavesOutSumsOfTheModulesArchivedBesideIt(t *testing.T) {
 	writeFixture(t, root, "a/go.sum", other+unarchived)
 	proxy := t.TempDir()
 	var index bytes.Buffer
-	err := run(t.Context(), proxy, filepath.Join(root, ".release-please-manifest.json"), "v0.1.0",
+	err := archiveByManifest(t.Context(), proxy, root,
 		[]string{filepath.Join(root, "a"), filepath.Join(root, "b")}, &index)
 	if err != nil {
 		t.Fatal(err)
@@ -235,4 +238,63 @@ func archivedFile(t *testing.T, proxy, module, version, name string) string {
 	}
 	content := string(data)
 	return content
+}
+
+func TestVersionArchivesEveryModuleAtIt(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		writeFixture(t, root, name+"/go.mod", "module example.com/pkg/"+name+"\n\ngo 1.26.0\n")
+		writeFixture(t, root, name+"/LICENSE", "license\n")
+	}
+	proxy := t.TempDir()
+	var index bytes.Buffer
+	dirs := []string{filepath.Join(root, "a"), filepath.Join(root, "b")}
+	err := run(t.Context(), options{out: proxy, version: "v1.2.3", initial: "v0.1.0", gitTimeout: time.Minute, dirs: dirs}, &index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "example.com/pkg/a\tv1.2.3\t" + dirs[0] + "\nexample.com/pkg/b\tv1.2.3\t" + dirs[1] + "\n"
+	got := index.String()
+	if got != want {
+		t.Errorf("index:\n%s\nwant:\n%s", got, want)
+	}
+	for _, name := range []string{"a", "b"} {
+		list, err := os.ReadFile(filepath.Join(proxy, "example.com/pkg", name, "@v/list"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(list) != "v1.2.3\n" {
+			t.Errorf("%s list = %q", name, list)
+		}
+	}
+}
+
+func TestRunRefusesOptionsThatDoNotSayWhatToArchive(t *testing.T) {
+	valid := options{out: "proxy", version: "v0.1.0", initial: "v0.1.0", gitTimeout: time.Second, dirs: []string{"."}}
+	for _, tc := range []struct {
+		name string
+		edit func(*options)
+		want string
+	}{
+		{"no output", func(o *options) { o.out = "" }, "usage:"},
+		{"no module", func(o *options) { o.dirs = nil }, "usage:"},
+		{"no version", func(o *options) { o.version = "" }, "exactly one of -manifest and -version"},
+		{"two versions", func(o *options) { o.manifest = "manifest.json" }, "exactly one of -manifest and -version"},
+		{"short version", func(o *options) { o.version = "v1.2" }, "version \"v1.2\" is not a canonical semantic version"},
+		{"version without v", func(o *options) { o.version = "1.2.3" }, "version \"1.2.3\" is not a canonical semantic version"},
+		{"short initial version", func(o *options) { o.initial = "v0.1" }, "initial version \"v0.1\" is not a canonical semantic version"},
+		{"revision without a repository", func(o *options) { o.revision = "HEAD" }, "-repo-root and -revision together"},
+		{"repository without a revision", func(o *options) { o.repoRoot = "." }, "-repo-root and -revision together"},
+		{"no time for git", func(o *options) { o.gitTimeout = 0 }, "git timeout 0s is not positive"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := valid
+			tc.edit(&o)
+			err := run(t.Context(), o, io.Discard)
+			refused := err != nil && strings.Contains(err.Error(), tc.want)
+			if !refused {
+				t.Errorf("err = %v, want one containing %q", err, tc.want)
+			}
+		})
+	}
 }
