@@ -75,6 +75,8 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and push to main, and
 
 Releases (`.github/workflows/release-please.yml`): commits follow Conventional Commits, scoped to the module they change (`fix(gitx): …`). On each push to main release-please opens or updates one release PR covering every module with releasable changes; merging it tags each module (`doccheck/v0.1.1`) and creates its GitHub release, and the version is then installable through the module proxy. Release PRs update each module's `CHANGELOG.md` and the version pins in its README.
 
+A pull request with a releasable change (`feat`, `fix`, a breaking change) is squash-merged, titled with its Conventional Commit. release-please lists every commit main holds, so a merge commit would list the change twice: once for the branch commit and once for the merge.
+
 - A release PR shows no checks: it was opened with `GITHUB_TOKEN`. Run `gh workflow run ci.yml --ref <release branch>`, or set `RELEASE_PLEASE_TOKEN`.
 - `go install …@vX.Y.Z` reports an unknown revision just after a release: the proxy has not fetched the tag yet. `GOPROXY=direct go list -m github.com/ashtonian/ci/<module>@vX.Y.Z` fetches it, after which the proxy serves it.
 - A floor leg fails on a newer API: the module's `go` directive is its floor. Keep the code within it, or raise the directive in a `feat` commit and the floor in this README.
