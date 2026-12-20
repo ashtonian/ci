@@ -15,15 +15,29 @@ import (
 var internalRFC = regexp.MustCompile(`(?i)\bRFC-0[0-9]{3}\b`)
 
 // checkPublicArchive inspects the actual module ZIP, after Go's module
-// boundary and file-selection rules have excluded nested modules. Internal
-// planning artifacts belong outside published modules, rather than silently
-// filtered from a release that would differ from its source tree.
+// boundary and file-selection rules have excluded nested modules. A published
+// module carries a license. Internal planning artifacts belong outside it,
+// rather than silently filtered from a release that would differ from its
+// source tree.
 func checkPublicArchive(filename, prefix string) (err error) {
 	z, err := zip.OpenReader(filename)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, z.Close()) }()
+	license, err := readEntry(z, prefix+"LICENSE")
+	if err != nil {
+		return err
+	}
+	if license == nil {
+		err = errors.New("published module has no LICENSE")
+		return err
+	}
+	text := strings.TrimSpace(string(license))
+	if text == "" {
+		err = errors.New("published module's LICENSE is empty")
+		return err
+	}
 	for _, f := range z.File {
 		name, ok := strings.CutPrefix(f.Name, prefix)
 		if !ok {
@@ -83,4 +97,27 @@ func readArchiveFile(f *zip.File) (data []byte, err error) {
 	defer func() { err = errors.Join(err, r.Close()) }()
 	data, err = io.ReadAll(r)
 	return data, err
+}
+
+// readArchived is the content of the file called name in the archive at
+// zipPath, or nil if it has none.
+func readArchived(zipPath, name string) (data []byte, err error) {
+	z, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, z.Close()) }()
+	data, err = readEntry(z, name)
+	return data, err
+}
+
+// readEntry is the content of z's file called name, or nil if it has none.
+func readEntry(z *zip.ReadCloser, name string) ([]byte, error) {
+	for _, f := range z.File {
+		if f.Name == name {
+			data, err := readArchiveFile(f)
+			return data, err
+		}
+	}
+	return nil, nil
 }

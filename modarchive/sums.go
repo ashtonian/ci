@@ -4,12 +4,59 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
-	"slices"
 	"strings"
 
 	"golang.org/x/mod/module"
 )
+
+// goModSuffix ends the version of a go.sum line that sums only a go.mod.
+const goModSuffix = "/go.mod"
+
+// parseSum splits a go.sum line into its module, with the version as the line
+// has it, and its hash; ok is false for a line that is not a sum.
+func parseSum(line []byte) (mod module.Version, hash string, ok bool) {
+	fields := strings.Fields(string(line))
+	if len(fields) != 3 {
+		return module.Version{}, "", false
+	}
+	mod = module.Version{Path: fields[0], Version: fields[1]}
+	hash = fields[2]
+	return mod, hash, true
+}
+
+// checkRecordedSums refuses c's archive under out when its go.sum records a
+// sum one of modules, the archives of the same revision, does not have. A
+// consumer of both would fail on it as a checksum mismatch, and a revision's
+// archive cannot leave the line out as a working tree's does.
+func checkRecordedSums(out string, c candidate, modules []receiptModule) error {
+	want := make(map[module.Version]string, 2*len(modules))
+	for _, m := range modules {
+		want[module.Version{Path: m.Path, Version: m.Version}] = m.Sum
+		want[module.Version{Path: m.Path, Version: m.Version + goModSuffix}] = m.GoModSum
+	}
+	zipPath, err := zipPathOf(out, c.mod)
+	if err != nil {
+		return err
+	}
+	sums, err := readArchived(zipPath, archivePrefix(c.mod)+"go.sum")
+	if err != nil {
+		return err
+	}
+	for line := range bytes.Lines(sums) {
+		mod, hash, ok := parseSum(line)
+		if !ok {
+			continue
+		}
+		archived, ok := want[mod]
+		if ok && archived != hash {
+			err = fmt.Errorf("go.sum records %s %s as %s, but this revision archives it as %s", mod.Path, mod.Version, hash, archived)
+			return err
+		}
+	}
+	return nil
+}
 
 // dropArchivedSums leaves out of the go.sum in the archive at zipPath, of
 // module m, the sums of the modules this run archives at the versions it
@@ -21,20 +68,13 @@ import (
 // move to their next version together, so no go.sum names that version.
 // An archive whose go.sum names none of them is left as it is.
 func dropArchivedSums(zipPath string, m module.Version, archived map[module.Version]bool) (err error) {
+	name := archivePrefix(m) + "go.sum"
 	z, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, z.Close()) }()
-	name := m.Path + "@" + m.Version + "/go.sum"
-	at := slices.IndexFunc(z.File, func(f *zip.File) bool {
-		named := f.Name == name
-		return named
-	})
-	if at < 0 {
-		return nil
-	}
-	data, err := readArchiveFile(z.File[at])
+	data, err := readEntry(z, name)
 	if err != nil {
 		return err
 	}
@@ -62,14 +102,11 @@ func withoutArchivedSums(sums []byte, archived map[module.Version]bool) ([]byte,
 	var kept bytes.Buffer
 	dropped := false
 	for line := range bytes.Lines(sums) {
-		fields := strings.Fields(string(line))
-		if len(fields) == 3 {
-			version := strings.TrimSuffix(fields[1], "/go.mod")
-			sum := module.Version{Path: fields[0], Version: version}
-			if archived[sum] {
-				dropped = true
-				continue
-			}
+		mod, _, ok := parseSum(line)
+		mod.Version = strings.TrimSuffix(mod.Version, goModSuffix)
+		if ok && archived[mod] {
+			dropped = true
+			continue
 		}
 		kept.Write(line)
 	}
