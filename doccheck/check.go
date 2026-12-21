@@ -54,6 +54,13 @@ type moduleAllow struct {
 	// UntabledOptions are "package.Name" patterns of options no table row
 	// names.
 	UntabledOptions map[string]string `json:"untabled_options,omitempty"`
+	// GoBlocks opts the module into the Go block check: each Go block of its
+	// Markdown is code the build compiles.
+	GoBlocks bool `json:"go_blocks"`
+	// UncheckedGoBlocks are "path#anchor" patterns of Go blocks that are
+	// not the module's code: the Markdown file from the repository root and
+	// the anchor of the heading the block sits under.
+	UncheckedGoBlocks map[string]string `json:"unchecked_go_blocks,omitempty"`
 }
 
 type module struct {
@@ -81,6 +88,7 @@ func check(ctx context.Context, root, allowPath string) ([]finding, error) {
 		return nil, err
 	}
 	docs := newDocCache(root)
+	sources := newGoSources(root)
 	// Findings name the allow list as they name documents: from the root.
 	if allowPath != "" {
 		rel, relErr := filepath.Rel(root, allowPath)
@@ -137,6 +145,13 @@ func check(ctx context.Context, root, allowPath string) ([]finding, error) {
 			findings = append(findings, m.checkListed(maps)...)
 			findings = append(findings, m.checkNamed()...)
 			findings = append(findings, m.checkTabled()...)
+		}
+		if m.allow.GoBlocks {
+			blockFindings, err := m.checkGoBlocks(sources)
+			if err != nil {
+				return nil, err
+			}
+			findings = append(findings, blockFindings...)
 		}
 		findings = append(findings, m.checkStale(allowPath)...)
 	}
@@ -394,7 +409,7 @@ func (m *module) checkReasons(allowPath string) []finding {
 func (m *module) allowKinds() map[string]map[string]string {
 	kinds := map[string]map[string]string{
 		"identifiers": m.allow.Identifiers, "unlisted_files": m.allow.UnlistedFiles, "unnamed_exports": m.allow.UnnamedExports,
-		"untabled_options": m.allow.UntabledOptions,
+		"untabled_options": m.allow.UntabledOptions, "unchecked_go_blocks": m.allow.UncheckedGoBlocks,
 	}
 	return kinds
 }

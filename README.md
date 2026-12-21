@@ -5,7 +5,7 @@ Repository tooling for Go projects: the checks and release helpers a repository 
 | Module | Import path | What it is |
 |---|---|---|
 | [`gitx`](gitx/README.md) | `github.com/ashtonian/ci/gitx` | A library and two commands: tracked-file listing, the `conflictmarkers` check for leftover merge markers, and the `mergeinserts` Markdown merge driver that keeps both sides' insertions at one point |
-| [`doccheck`](doccheck/README.md) | `github.com/ashtonian/ci/doccheck` | A command that holds every module's Markdown to the code it documents: Go identifiers, relative links and anchors, code maps, comment sentences, and opt-in reverse checks |
+| [`doccheck`](doccheck/README.md) | `github.com/ashtonian/ci/doccheck` | A command that holds every module's Markdown to the code it documents: Go identifiers, relative links and anchors, code maps, comment sentences, and opt-in reverse and Go block checks |
 | [`modarchive`](modarchive/README.md) | `github.com/ashtonian/ci/modarchive` | A command that writes module directories as a file-based module proxy, so a release check builds each module the way a fresh consumer would |
 
 ## Overview

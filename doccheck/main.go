@@ -6,9 +6,11 @@
 // resolve; the files its code maps name exist. A module that opts in, in the
 // allow list, is also held the other way: every non-test Go file is in a
 // code map, every exported name is named by some Markdown and every option
-// has a table row. Every module's Go comments are held to whole sentences:
-// no line opens on a stray full stop, comma, semicolon or colon, or ends in
-// a lone full stop.
+// has a table row. One that opts into the Go block check has each Go block
+// of its Markdown held to its code: a program to a whole Go file, any other
+// block to a run of a file's lines. Every module's Go comments are held to
+// whole sentences: no line opens on a stray full stop, comma, semicolon or
+// colon, or ends in a lone full stop.
 //
 //	go run github.com/ashtonian/ci/doccheck@VERSION -root . -allow doccheck.json
 //
