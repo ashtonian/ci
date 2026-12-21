@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -141,7 +142,8 @@ func checkWorktreeRoot(ctx context.Context, repo repository) error {
 	return nil
 }
 
-// borrowObjects makes repo an empty repository that finds lender's objects.
+// borrowObjects makes repo an empty repository that finds lender's objects
+// and ends its history where lender's does.
 func borrowObjects(ctx context.Context, repo, lender repository) error {
 	format, err := lender.gitLine(ctx, "rev-parse", "--show-object-format")
 	if err != nil {
@@ -151,17 +153,34 @@ func borrowObjects(ctx context.Context, repo, lender repository) error {
 	if err != nil {
 		return err
 	}
+	files := map[string]string{
+		"objects/info/alternates": objects + "\n",
+		// The go command turns these attributes off for the archives it makes
+		// of a tag, and zip.CreateFromVCS does not.
+		"info/attributes": "* -export-subst -export-ignore\n",
+	}
+	// A shallow clone has none of its boundary commits' parents. Without the
+	// boundary, git here reads a commit's parents and fails on the first one
+	// it doesn't have.
+	shallow, err := lender.gitLine(ctx, "rev-parse", "--path-format=absolute", "--git-path", "shallow")
+	if err != nil {
+		return err
+	}
+	boundary, err := os.ReadFile(shallow)
+	switch {
+	case err == nil:
+		files["shallow"] = string(boundary)
+	case errors.Is(err, fs.ErrNotExist):
+		// A complete history: every commit's parents are present.
+	default:
+		return err
+	}
 	_, err = repo.git(ctx, "init", "--quiet", "--template=", "--object-format="+format)
 	if err != nil {
 		return err
 	}
 	gitDir := filepath.Join(repo.dir, ".git")
-	for name, content := range map[string]string{
-		"objects/info/alternates": objects + "\n",
-		// The go command turns these attributes off for the archives it makes
-		// of a tag, and zip.CreateFromVCS does not.
-		"info/attributes": "* -export-subst -export-ignore\n",
-	} {
+	for name, content := range files {
 		file := filepath.Join(gitDir, filepath.FromSlash(name))
 		err = os.MkdirAll(filepath.Dir(file), 0o755)
 		if err != nil {

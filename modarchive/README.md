@@ -242,8 +242,8 @@ The tool reads only the module directories it is given, or the commit it is
 given, never follows a symlinked directory, and writes only under `-out` and
 its own temporary directory. It runs `git` locally and makes no network
 requests. A revision is read through a repository of the tool's own that has
-only the caller's objects, so the caller's attributes, hooks and remotes have
-no part in it.
+only the caller's objects and, in a shallow clone, the commits its history
+ends at, so the caller's attributes, hooks and remotes have no part in it.
 
 It keeps internal planning material out of published modules by refusing
 the archive rather than filtering it, so a release never differs silently
