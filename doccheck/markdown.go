@@ -9,17 +9,28 @@ import (
 	"unicode"
 )
 
-// mdDoc is what the checks read of one Markdown file, outside fenced code
-// blocks: its inline code spans, links, headings with their anchors, and
-// tables by the section they sit in.
+// mdDoc is what the checks read of one Markdown file: outside fenced code
+// blocks, its inline code spans, links, headings with their anchors, and
+// tables by the section they sit in; and its fenced code, Go blocks apart.
 type mdDoc struct {
 	path     string // relative to the repository root
 	spans    []mdSpan
 	fenced   []string // the lines of fenced code blocks
-	links    []mdLink
-	headings []mdHeading
-	anchors  map[string]bool
-	rows     []mdRow
+	goBlocks []mdGoBlock
+	// strayExcerpts are the lines of excerpt comments no Go block follows.
+	strayExcerpts []int
+	links         []mdLink
+	headings      []mdHeading
+	anchors       map[string]bool
+	rows          []mdRow
+}
+
+// mdGoBlock is a fenced code block whose info string is go.
+type mdGoBlock struct {
+	line    int    // the opening fence's line
+	anchor  string // the anchor of the heading it sits under; "" above every heading
+	excerpt string // the path an excerpt comment above it names, as written; "" for none
+	lines   []string
 }
 
 type mdSpan struct {
@@ -47,8 +58,10 @@ type mdRow struct {
 }
 
 var (
-	headingLine  = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$`)
-	fenceLine    = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
+	headingLine = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$`)
+	fenceLine   = regexp.MustCompile("^( {0,3})(`{3,}|~{3,})(.*)$")
+	// excerptLine names the file the Go block below it is taken from.
+	excerptLine  = regexp.MustCompile(`^ {0,3}<!--\s*excerpt:\s*(\S+)\s*-->\s*$`)
 	inlineLink   = regexp.MustCompile(`\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)`)
 	refDef       = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)`)
 	htmlAnchor   = regexp.MustCompile(`<a\s[^>]*\b(?:id|name)="([^"]+)"`)
@@ -61,22 +74,60 @@ func parseMarkdown(path, text string) *mdDoc {
 	doc := &mdDoc{path: path, anchors: map[string]bool{}}
 	slugs := map[string]int{}
 	var fence string
+	fenceIndent := 0
+	var block *mdGoBlock // the Go block being read, nil in any other fence
+	anchor := ""         // the anchor of the last heading
+	excerpt, excerptAt := "", 0
 	var sections []string // heading text by level - 1
 	inTable := false
 	for i, line := range strings.Split(text, "\n") {
 		n := i + 1
 		if fence != "" {
 			closing := fenceLine.FindStringSubmatch(line)
-			if closing != nil && closesFence(line, closing[1], fence) {
+			if closing != nil && closesFence(closing[2]+closing[3], closing[2], fence) {
+				if block != nil {
+					doc.goBlocks = append(doc.goBlocks, *block)
+					block = nil
+				}
 				fence = ""
 				continue
 			}
 			doc.fenced = append(doc.fenced, line)
+			if block != nil {
+				block.lines = append(block.lines, dropIndent(line, fenceIndent))
+			}
+			continue
+		}
+		// A blank line ends a table and keeps an excerpt comment for the
+		// fence below it.
+		blank := strings.TrimSpace(line) == ""
+		if blank {
+			inTable = false
 			continue
 		}
 		opening := fenceLine.FindStringSubmatch(line)
 		if opening != nil {
-			fence = opening[1]
+			fence = opening[2]
+			fenceIndent = len(opening[1])
+			info := strings.Fields(opening[3])
+			goBlock := len(info) > 0 && info[0] == "go"
+			if goBlock {
+				block = &mdGoBlock{line: n, anchor: anchor, excerpt: excerpt}
+			}
+			if !goBlock && excerpt != "" {
+				doc.strayExcerpts = append(doc.strayExcerpts, excerptAt)
+			}
+			excerpt = ""
+			inTable = false
+			continue
+		}
+		if excerpt != "" {
+			doc.strayExcerpts = append(doc.strayExcerpts, excerptAt)
+			excerpt = ""
+		}
+		marker := excerptLine.FindStringSubmatch(line)
+		if marker != nil {
+			excerpt, excerptAt = marker[1], n
 			inTable = false
 			continue
 		}
@@ -86,11 +137,11 @@ func parseMarkdown(path, text string) *mdDoc {
 			doc.headings = append(doc.headings, h)
 			s := slug(h.text)
 			c := slugs[s]
+			anchor = s
 			if c > 0 {
-				doc.anchors[s+"-"+strconv.Itoa(c)] = true
-			} else {
-				doc.anchors[s] = true
+				anchor = s + "-" + strconv.Itoa(c)
 			}
+			doc.anchors[anchor] = true
 			slugs[s]++
 			sections = append(sections[:min(len(sections), h.level-1)], h.text)
 			inTable = false
@@ -119,6 +170,13 @@ func parseMarkdown(path, text string) *mdDoc {
 		case inTable:
 			doc.rows = append(doc.rows, mdRow{sections: slices.Clone(sections), cells: rowCells(trimmed), line: n})
 		}
+	}
+	// A fence never closed runs to the end of the document.
+	if block != nil {
+		doc.goBlocks = append(doc.goBlocks, *block)
+	}
+	if excerpt != "" {
+		doc.strayExcerpts = append(doc.strayExcerpts, excerptAt)
 	}
 	return doc
 }
@@ -179,6 +237,19 @@ func closesFence(line, marker, fence string) bool {
 	after := line[strings.Index(line, marker)+len(marker):]
 	closes := strings.TrimSpace(after) == ""
 	return closes
+}
+
+// dropIndent removes up to n leading spaces from a fenced block's line, as
+// CommonMark removes its opening fence's indentation from each line.
+func dropIndent(line string, n int) string {
+	for range n {
+		trimmed, ok := strings.CutPrefix(line, " ")
+		if !ok {
+			break
+		}
+		line = trimmed
+	}
+	return line
 }
 
 // rowCells splits a table row into cells and returns each cell's code spans.

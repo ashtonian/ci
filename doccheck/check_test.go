@@ -202,6 +202,43 @@ func TestCheck_OptionsHaveATableRow(t *testing.T) {
 	}, run(t, root, `{"mod": {"reverse": true, "untabled_options": {"o.WithAllowed": "documented with its builder"}}}`))
 }
 
+// A module that opts in holds each Go block of its Markdown to code the
+// build compiles: a program to a whole file, a snippet to a run of a file's
+// lines behind one indentation, and a block under an excerpt comment to the
+// file it names, which may be another module's.
+func TestCheck_GoBlocksAreTheModulesCode(t *testing.T) {
+	root := workspace(t, []string{"mod", "other"}, map[string]string{
+		"mod/mod.go":                 "package mod\n\n// T is a type.\ntype T struct {\n\tName string\n}\n\nfunc New() *T { return &T{} }\n\nfunc (t *T) Run() {}\n",
+		"mod/example_test.go":        "package mod\n\nfunc Example() {\n\tclient := New()\n\tif client == nil {\n\t\treturn\n\t}\n\n\tclient.Run()\n}\n",
+		"mod/examples/quick/main.go": "package main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n",
+		"other/prog/main.go":         "package main\n\nfunc main() {\n\tshared()\n}\n\nfunc shared() {}\n",
+		"mod/README.md": "# mod\n\n```go\npackage main\n\nfunc main() {\n\tprintln(\"hi\")\n}\n```\n\n" +
+			"## Use it\n\n```go\nclient := New()\nif client == nil {\n\treturn\n}\n\nclient.Run()\n```\n\n" +
+			"- In a list item:\n\n  ```go\n  type T struct {\n  \tName string\n  }\n  ```\n\n" +
+			"## Drifted\n\n```go\nclient := New()\nclient.Fly()\n```\n\n```go\npackage main\n\nfunc main() {\n\tprintln(\"bye\")\n}\n```\n\n" +
+			"```go\nif client == nil {\nreturn\n}\n```\n\n" +
+			"## Quoted\n\n<!-- excerpt: ../other/prog/main.go -->\n\n```go\nfunc shared() {}\n```\n\n" +
+			"<!-- excerpt: ../other/prog/main.go -->\n\n```go\nfunc missing() {}\n```\n\n" +
+			"<!-- excerpt: ../nowhere.go -->\n\n```go\nx := 1\n```\n\n" +
+			"<!-- excerpt: ../other/prog/main.go -->\n\nStray text.\n\n" +
+			"## Sketch\n\n```go\npseudo code\n```\n\n```bash\nnot go\n```\n",
+	})
+	assert.Empty(t, run(t, root, `{"mod": {}}`), "the Go block check is opt-in")
+
+	assert.Equal(t, []string{
+		"allow.json: mod: unchecked_go_blocks entry \"mod/README.md#gone\" matches nothing; remove it",
+		"mod/README.md:32: the Go block is no run of whole lines of a Go file of mod; copy it from the code it shows",
+		"mod/README.md:37: the Go program is not a Go file of mod verbatim; copy the file into the Markdown",
+		"mod/README.md:45: the Go block is no run of whole lines of a Go file of mod; copy it from the code it shows",
+		"mod/README.md:61: the Go block is no run of whole lines of ../other/prog/main.go; copy it from the code it shows",
+		"mod/README.md:67: the excerpt comment names ../nowhere.go, which is no Go file of the repository",
+		"mod/README.md:71: an excerpt comment no Go block follows",
+	}, run(t, root, `{"mod": {
+		"go_blocks": true,
+		"unchecked_go_blocks": {"mod/README.md#sketch": "pseudo-code", "mod/README.md#gone": "was once"}
+	}}`))
+}
+
 func TestCheck_AnAllowListForNoModuleIsAFinding(t *testing.T) {
 	root := workspace(t, []string{"mod"}, map[string]string{"mod/a.go": "package mod\n"})
 	assert.Equal(t, []string{"allow.json: allow list names gone, which is no module of the repository"}, run(t, root, `{"gone": {}}`))
@@ -355,6 +392,62 @@ func TestParseMarkdown_FencedBlocks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := parseMarkdown("doc.md", tt.text)
 			assert.Equal(t, tt.fenced, doc.fenced)
+		})
+	}
+}
+
+func TestParseMarkdown_GoBlocks(t *testing.T) {
+	tests := []struct {
+		name   string
+		text   string
+		blocks []mdGoBlock
+		stray  []int
+	}{
+		{
+			name:   "above every heading",
+			text:   "```go\nx\n```\n",
+			blocks: []mdGoBlock{{line: 1, lines: []string{"x"}}},
+		},
+		{
+			name:   "its heading's anchor and the excerpt comment above it",
+			text:   "# Top\n\n<!-- excerpt: a/b.go -->\n\n```go\nx\n```\n",
+			blocks: []mdGoBlock{{line: 5, anchor: "top", excerpt: "a/b.go", lines: []string{"x"}}},
+		},
+		{
+			name:   "a repeated heading's anchor",
+			text:   "## Use\n\n## Use\n\n```go\ny\n```\n",
+			blocks: []mdGoBlock{{line: 5, anchor: "use-1", lines: []string{"y"}}},
+		},
+		{
+			name:   "up to the fence's indentation removed",
+			text:   "- item\n\n   ```go\n   a\n  b\n\tc\n   ```\n",
+			blocks: []mdGoBlock{{line: 3, lines: []string{"a", "b", "\tc"}}},
+		},
+		{
+			name: "only the info string go",
+			text: "```go title\nz\n```\n\n~~~go\nw\n~~~\n\n```golang\nv\n```\n",
+			blocks: []mdGoBlock{
+				{line: 1, lines: []string{"z"}},
+				{line: 5, lines: []string{"w"}},
+			},
+		},
+		{
+			name:   "a comment something else separates from the fence",
+			text:   "<!-- excerpt: a.go -->\n## H\n```go\nq\n```\n\n<!-- excerpt: b.go -->\n```bash\nls\n```\n<!-- excerpt: c.go -->\n",
+			blocks: []mdGoBlock{{line: 3, anchor: "h", lines: []string{"q"}}},
+			stray:  []int{1, 7, 11},
+		},
+		{
+			name:   "never closed",
+			text:   "```go\nopen\nstill",
+			blocks: []mdGoBlock{{line: 1, lines: []string{"open", "still"}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := parseMarkdown("doc.md", tt.text)
+			assert.Equal(t, tt.blocks, doc.goBlocks)
+			assert.Equal(t, tt.stray, doc.strayExcerpts)
 		})
 	}
 }
