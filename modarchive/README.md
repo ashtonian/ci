@@ -25,7 +25,7 @@ from where the tool is installed.
 
 <!-- x-release-please-start-version -->
 ```sh
-go run github.com/ashtonian/ci/modarchive@v0.2.0 -out "$tmp/proxy" \
+go run github.com/ashtonian/ci/modarchive@v0.2.1 -out "$tmp/proxy" \
   -manifest "$repo_root/.release-please-manifest.json" \
   "$repo_root/lib" "$repo_root/lib/plugin"
 ```
@@ -33,8 +33,8 @@ go run github.com/ashtonian/ci/modarchive@v0.2.0 -out "$tmp/proxy" \
 To archive a commit, whatever the checkout holds, at a version given here:
 
 ```sh
-go run github.com/ashtonian/ci/modarchive@v0.2.0 -out "$tmp/proxy" \
-  -version v0.2.0 -repo-root "$repo_root" -revision "$(git rev-parse HEAD)" \
+go run github.com/ashtonian/ci/modarchive@v0.2.1 -out "$tmp/proxy" \
+  -version v0.2.1 -repo-root "$repo_root" -revision "$(git rev-parse HEAD)" \
   lib lib/plugin
 ```
 <!-- x-release-please-end -->

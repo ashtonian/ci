@@ -6,7 +6,7 @@ It is a command, installed and pinned by the repository that runs it:
 
 <!-- x-release-please-start-version -->
 ```bash
-go run github.com/ashtonian/ci/doccheck@v0.1.0 -root . -allow .doccheck.json
+go run github.com/ashtonian/ci/doccheck@v0.2.0 -root . -allow .doccheck.json
 ```
 <!-- x-release-please-end -->
 
@@ -71,7 +71,7 @@ Installed, it runs outside the module under check (`go run module@version` ignor
 
 <!-- x-release-please-start-version -->
 ```make
-DOCCHECK := go run github.com/ashtonian/ci/doccheck@v0.1.0
+DOCCHECK := go run github.com/ashtonian/ci/doccheck@v0.2.0
 
 docs-check:
 	$(DOCCHECK) -root . -allow .doccheck.json
