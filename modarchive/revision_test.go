@@ -186,6 +186,9 @@ func TestReceiptDescribesTheArchives(t *testing.T) {
 // whatever its files and configuration say now, and is left as it was.
 func TestRevisionArchiveReadsOnlyTheCommit(t *testing.T) {
 	root := newRepository(t)
+	// The commit has a parent, which the shallow clone doesn't.
+	writeFixture(t, root, "lib.go", "package lib\n\nconst Second = true\n")
+	commitAll(t, root, "second")
 	want := archiveAt(t, t.TempDir(), root, ".", "plugin")
 	linked := filepath.Join(t.TempDir(), "linked")
 	gitFixture(t, root, "worktree", "add", "--quiet", "--detach", linked)
